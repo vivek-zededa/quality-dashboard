@@ -31,14 +31,20 @@ header {
 .hdr-icon { width:40px; height:40px; }
 .hdr-co { font-size:9px; font-weight:700; letter-spacing:2.5px; color:var(--gold); text-transform:uppercase; margin-bottom:2px; }
 .hdr-title { font-size:20px; font-weight:700; }
-.hdr-right { position:relative; z-index:1; display:flex; align-items:center; gap:14px; }
-.q-pill {
-  background:rgba(245,189,71,0.1); border:1px solid rgba(245,189,71,0.25);
-  color:var(--gold); padding:3px 12px; border-radius:20px; font-size:11px; font-weight:700;
+.hdr-right { position:relative; z-index:1; display:flex; align-items:center; gap:10px; }
+.period-sel {
+  background: rgba(245,189,71,0.08); border: 1px solid rgba(245,189,71,0.3);
+  color: var(--gold); padding: 5px 10px; border-radius: 7px;
+  font-size: 11px; font-weight: 700; cursor: pointer;
+  appearance: none; -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23F5BD47'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 8px center;
+  padding-right: 24px;
 }
+.period-sel option { background: #1a4a5a; color: #fff; }
 .btn-refresh {
   background:rgba(245,189,71,0.1); border:1px solid rgba(245,189,71,0.3);
-  color:var(--gold); padding:6px 16px; border-radius:7px;
+  color:var(--gold); padding:6px 14px; border-radius:7px;
   font-size:11px; font-weight:700; cursor:pointer; letter-spacing:.5px;
   transition: background .2s;
 }
@@ -48,6 +54,15 @@ header {
   display:flex; align-items:center; gap:5px;
 }
 .btn-back:hover { color:rgba(255,255,255,0.7); }
+
+/* ── Loading bar ── */
+.loading-bar {
+  height: 2px; background: var(--gold);
+  position: fixed; top: 3px; left: 0; width: 0%;
+  transition: width .3s; z-index: 100;
+}
+.loading-bar.active { animation: loadpulse 1.2s ease-in-out infinite; }
+@keyframes loadpulse { 0%{width:0%} 50%{width:70%} 100%{width:100%} }
 
 /* ── Main layout ── */
 main { flex:1; padding:28px 40px; max-width:1200px; margin:0 auto; width:100%; }
@@ -61,12 +76,25 @@ main { flex:1; padding:28px 40px; max-width:1200px; margin:0 auto; width:100%; }
 .stat-card.vuln { border-top-color:var(--mag); }
 .stat-card.bugs { border-top-color:var(--orange); }
 .stat-label { font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:1.5px; color:rgba(255,255,255,0.45); margin-bottom:8px; }
-.stat-value { font-size:40px; font-weight:700; letter-spacing:-1px; line-height:1; }
+.stat-value { font-size:40px; font-weight:700; letter-spacing:-1px; line-height:1; display:flex; align-items:baseline; gap:6px; }
+.stat-num { display:block; }
+.delta { font-size:14px; font-weight:700; }
+.delta.good { color: var(--green); }
+.delta.bad  { color: var(--orange); }
 .stat-sub { font-size:10px; color:rgba(255,255,255,0.35); margin-top:6px; }
 .stat-bar { height:3px; background:rgba(255,255,255,0.08); border-radius:2px; margin-top:14px; }
 .stat-bar-fill { height:100%; border-radius:2px; background:var(--gold); transition:width .6s; }
 .stat-card.vuln .stat-bar-fill { background:var(--mag); }
 .stat-card.bugs .stat-bar-fill { background:var(--orange); }
+
+/* ── Compare strip ── */
+.compare-strip {
+  background: rgba(245,189,71,0.06); border: 1px solid rgba(245,189,71,0.15);
+  border-radius: 8px; padding: 6px 14px; font-size:10px; color:rgba(255,255,255,0.4);
+  margin-bottom: 20px; display:none; align-items:center; gap:6px;
+}
+.compare-strip.visible { display:flex; }
+.compare-label { color: var(--gold); font-weight:700; }
 
 /* ── Sections ── */
 .section-row { display:grid; gap:20px; margin-bottom:20px; }
@@ -130,6 +158,8 @@ footer { padding:14px 40px; border-top:1px solid rgba(245,189,71,0.1); display:f
 </head>
 <body>
 
+<div class="loading-bar" id="loading-bar"></div>
+
 <header>
   <svg class="mesh" xmlns="http://www.w3.org/2000/svg">
     <defs>
@@ -155,37 +185,56 @@ footer { padding:14px 40px; border-top:1px solid rgba(245,189,71,0.1); display:f
     </div>
   </div>
   <div class="hdr-right">
-    <span class="q-pill" id="q-pill">—</span>
+    <select class="period-sel" id="period-sel" onchange="onPeriodChange()">
+      <option>Loading…</option>
+    </select>
     <button class="btn-refresh" onclick="loadData(true)">↻ Refresh</button>
   </div>
 </header>
 
 <main>
   <div class="err" id="err-msg"></div>
+  <div class="compare-strip" id="compare-strip">
+    <span>Comparing to</span>
+    <span class="compare-label" id="compare-label">—</span>
+    <span>· <span class="delta good">green = improvement</span> · <span class="delta bad">orange = regression</span></span>
+  </div>
 
   <!-- Stat cards -->
   <div class="stat-row">
     <div class="stat-card">
       <div class="stat-label">EVE Features</div>
-      <div class="stat-value" id="feat-total">—</div>
+      <div class="stat-value">
+        <span class="stat-num" id="feat-total">—</span>
+        <span class="delta" id="feat-total-d"></span>
+      </div>
       <div class="stat-sub"><span id="feat-done">—</span> Done · <span id="feat-open">—</span> Open</div>
       <div class="stat-bar"><div class="stat-bar-fill" id="feat-bar" style="width:0%"></div></div>
     </div>
     <div class="stat-card">
       <div class="stat-label">Test Executions (EVE)</div>
-      <div class="stat-value" id="te-total">—</div>
+      <div class="stat-value">
+        <span class="stat-num" id="te-total">—</span>
+        <span class="delta" id="te-total-d"></span>
+      </div>
       <div class="stat-sub"><span id="te-done">—</span> Done · <span id="te-open">—</span> Open</div>
       <div class="stat-bar"><div class="stat-bar-fill" id="te-bar" style="width:0%"></div></div>
     </div>
     <div class="stat-card vuln">
       <div class="stat-label">Vulnerabilities (EVM)</div>
-      <div class="stat-value" id="vuln-total">—</div>
+      <div class="stat-value">
+        <span class="stat-num" id="vuln-total">—</span>
+        <span class="delta" id="vuln-total-d"></span>
+      </div>
       <div class="stat-sub"><span id="vuln-open">—</span> Open · <span id="vuln-done">—</span> Resolved</div>
       <div class="stat-bar"><div class="stat-bar-fill" id="vuln-bar" style="width:0%"></div></div>
     </div>
     <div class="stat-card bugs">
       <div class="stat-label">EVE Bugs</div>
-      <div class="stat-value" id="bug-total">—</div>
+      <div class="stat-value">
+        <span class="stat-num" id="bug-total">—</span>
+        <span class="delta" id="bug-total-d"></span>
+      </div>
       <div class="stat-sub"><span id="bug-open">—</span> Open · <span id="bug-done">—</span> Resolved</div>
       <div class="stat-bar"><div class="stat-bar-fill" id="bug-bar" style="width:0%"></div></div>
     </div>
@@ -237,16 +286,69 @@ footer { padding:14px 40px; border-top:1px solid rgba(245,189,71,0.1); display:f
 const JIRA_BASE = 'https://zededa.atlassian.net';
 const CH = {};
 
-function q() {
-  const d = new Date();
-  return 'Q' + Math.ceil((d.getMonth()+1)/3) + ' ' + d.getFullYear();
+// ── Period management ─────────────────────────────────────────────────────────
+
+let _periods = [];
+let _periodIdx = 0;
+
+function allQuartersFrom(startYear, startQ) {
+  const now = new Date();
+  const currQ = Math.ceil((now.getMonth()+1)/3);
+  const currY = now.getFullYear();
+  const out = [];
+  let y = startYear, q = startQ;
+  while (y < currY || (y === currY && q <= currQ)) {
+    out.push(`Q${q} ${y}`);
+    q++;
+    if (q > 4) { q = 1; y++; }
+  }
+  return out;
 }
-document.getElementById('q-pill').textContent = q();
+
+async function initPeriods() {
+  _periods = allQuartersFrom(2025, 1);
+  let dbPeriods = [];
+  try {
+    const r = await fetch('/api/periods');
+    const d = await r.json();
+    dbPeriods = d.eve || [];
+  } catch(_) {}
+
+  const sel = document.getElementById('period-sel');
+  sel.innerHTML = _periods.map(p =>
+    `<option value="${p}">${p}${dbPeriods.includes(p) ? '' : ' ○'}</option>`
+  ).join('');
+  _periodIdx = _periods.length - 1;
+  sel.selectedIndex = _periodIdx;
+  loadData(false);
+}
+
+function onPeriodChange() {
+  _periodIdx = document.getElementById('period-sel').selectedIndex;
+  loadData(false);
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
 function pct(a,b){ return b>0 ? Math.min(100,Math.round(a/b*100)) : 0; }
 function set(id,v){ const e=document.getElementById(id); if(e) e.textContent = v??'—'; }
 function setW(id,p){ const e=document.getElementById(id); if(e) e.style.width=p+'%'; }
 function showErr(msg){ const e=document.getElementById('err-msg'); if(e){e.style.display='block';e.textContent=msg;} }
+
+function setDelta(id, curr, prev, higherIsBetter) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (prev == null || prev === undefined) { el.textContent = ''; el.className = 'delta'; return; }
+  const d = curr - prev;
+  if (d === 0) { el.textContent = ''; el.className = 'delta'; return; }
+  const good = higherIsBetter ? d > 0 : d < 0;
+  el.textContent = (d > 0 ? '+' : '') + d;
+  el.className = 'delta ' + (good ? 'good' : 'bad');
+}
+
+function setLoading(on) {
+  document.getElementById('loading-bar').className = on ? 'loading-bar active' : 'loading-bar';
+}
 
 function bStatus(name){
   const n=(name||'').toLowerCase();
@@ -265,16 +367,6 @@ function fmtDate(iso){
   if(!iso) return '—';
   return new Date(iso).toLocaleDateString('en-US',{month:'short',day:'numeric'});
 }
-function aggStatus(items){
-  const m={};
-  for(const n of items){ const s=n.fields?.status?.name||'Unknown'; m[s]=(m[s]||0)+1; }
-  return m;
-}
-function aggPriority(items){
-  const m={};
-  for(const n of items){ const p=n.fields?.priority?.name||'Unknown'; m[p]=(m[p]||0)+1; }
-  return m;
-}
 function countOpen(byStatus){
   let open=0;
   for(const [k,v] of Object.entries(byStatus)){
@@ -282,6 +374,15 @@ function countOpen(byStatus){
   }
   return open;
 }
+
+function toNode(item) {
+  return { key: item.key, fields: {
+    summary: item.summary, status: { name: item.status },
+    priority: { name: item.priority }, created: item.created
+  }};
+}
+
+// ── Charts ────────────────────────────────────────────────────────────────────
 
 function makeDoughnut(id, data, colors){
   const ctx=document.getElementById(id); if(!ctx) return;
@@ -304,10 +405,10 @@ function makeDoughnut(id, data, colors){
   });
 }
 
-function renderItems(containerId, nodes, showPriority){
+function renderItems(containerId, items, showPriority){
   const el=document.getElementById(containerId); if(!el) return;
-  if(!nodes||nodes.length===0){el.innerHTML='<div class="empty">No items found this quarter</div>';return;}
-  el.innerHTML=nodes.slice(0,20).map(n=>{
+  if(!items||items.length===0){el.innerHTML='<div class="empty">No items found this quarter</div>';return;}
+  el.innerHTML=items.slice(0,20).map(n=>{
     const f=n.fields||{};
     return '<div class="item">' +
       '<a class="item-key" href="'+JIRA_BASE+'/browse/'+n.key+'" target="_blank">'+n.key+'</a>' +
@@ -317,11 +418,11 @@ function renderItems(containerId, nodes, showPriority){
   }).join('');
 }
 
-function renderTable(containerId, nodes, total, jiraUrl){
+function renderTable(containerId, items, total, jiraUrl){
   const el=document.getElementById(containerId); if(!el) return;
-  if(!nodes||nodes.length===0){el.innerHTML='<div class="empty">No items found this quarter</div>';return;}
+  if(!items||items.length===0){el.innerHTML='<div class="empty">No items found this quarter</div>';return;}
   el.innerHTML='<table><thead><tr><th>Key</th><th>Summary</th><th>Priority</th><th>Status</th><th>Created</th></tr></thead><tbody>'+
-    nodes.slice(0,30).map(n=>{
+    items.slice(0,30).map(n=>{
       const f=n.fields||{};
       return '<tr>'+
         '<td><a href="'+JIRA_BASE+'/browse/'+n.key+'" target="_blank">'+n.key+'</a></td>'+
@@ -335,87 +436,119 @@ function renderTable(containerId, nodes, total, jiraUrl){
   (total>30?'<div class="more-note">Showing 30 of '+total+'. <a class="see-all" href="'+jiraUrl+'" target="_blank">View all in Jira →</a></div>':'');
 }
 
-async function loadData(force){
+// ── Data load ─────────────────────────────────────────────────────────────────
+
+async function loadData(force) {
+  const sel    = document.getElementById('period-sel');
+  const period = sel?.value || null;
+  setLoading(true);
+  document.getElementById('err-msg').style.display = 'none';
+
   try {
-    if(force){ await fetch('/api/refresh',{method:'POST'}); }
-    const r = await fetch('/api/eve-metrics');
-    const data = await r.json();
-
-    if(data.error){ showErr('Backend error: '+data.error); return; }
-
-    function toNode(item) {
-      return { key: item.key, fields: {
-        summary: item.summary, status: { name: item.status },
-        priority: { name: item.priority }, created: item.created
-      }};
+    if (force) {
+      await fetch('/api/refresh' + (period ? '?period=' + encodeURIComponent(period) : ''), {method:'POST'});
+      const opt = sel?.options[sel.selectedIndex];
+      if (opt) opt.textContent = opt.textContent.replace(' ○','');
     }
 
+    const r    = await fetch('/api/eve-metrics' + (period ? '?period=' + encodeURIComponent(period) : ''));
+    const data = await r.json();
+    if (data.error) { showErr('Backend error: ' + data.error); return; }
+
+    const opt = sel?.options[sel.selectedIndex];
+    if (opt) opt.textContent = opt.textContent.replace(' ○','');
+
+    // Load previous period for delta
+    let prev = null;
+    if (_periodIdx > 0) {
+      try {
+        const pr = await fetch('/api/eve-metrics?period=' + encodeURIComponent(_periods[_periodIdx - 1]));
+        const pd = await pr.json();
+        if (!pd.error) prev = pd;
+      } catch(_) {}
+    }
+
+    // Compare strip
+    const strip = document.getElementById('compare-strip');
+    const lbl   = document.getElementById('compare-label');
+    if (prev) {
+      strip.className = 'compare-strip visible';
+      lbl.textContent = prev.period || _periods[_periodIdx - 1];
+    } else {
+      strip.className = 'compare-strip';
+    }
+
+    // ── Features
     const featItems = data.features?.items || [];
     const featTotal = data.features?.total || featItems.length;
-    const featByS   = aggStatus(featItems.map(toNode));
+    const featByS   = data.features?.by_status || {};
+    const fDone     = featByS['Done'] || 0;
+    const fOpen     = countOpen(featByS);
 
-    const teItems   = data.test_executions?.items || [];
-    const teTotal   = data.test_executions?.total || teItems.length;
-    const teByS     = aggStatus(teItems.map(toNode));
-
-    const vulnItems = data.vulnerabilities?.items || [];
-    const vulnTotal = data.vulnerabilities?.total || vulnItems.length;
-    const vulnByP   = aggPriority(vulnItems.map(toNode));
-    const vulnByS   = aggStatus(vulnItems.map(toNode));
-
-    const bugItems  = data.bugs?.items || [];
-    const bugTotal  = data.bugs?.total || bugItems.length;
-    const bugByS    = aggStatus(bugItems.map(toNode));
-
-    const cachedAt  = data.refreshed_at;
-
-    // Features
-    const fDone = featByS['Done']||0;
-    const fOpen = countOpen(featByS);
     set('feat-total', featTotal);
+    setDelta('feat-total-d', featTotal, prev?.features?.total, true);
     set('feat-done', fDone);
     set('feat-open', fOpen);
     setW('feat-bar', pct(fDone, featTotal));
     makeDoughnut('feat-chart', featByS);
     renderItems('feat-list', featItems.map(toNode), false);
 
-    // Test executions
-    const teDone = teByS['Done']||0;
-    const teOpen = countOpen(teByS);
+    // ── Test executions
+    const teItems = data.test_executions?.items || [];
+    const teTotal = data.test_executions?.total || teItems.length;
+    const teByS   = data.test_executions?.by_status || {};
+    const teDone  = teByS['Done'] || 0;
+    const teOpen  = countOpen(teByS);
+
     set('te-total', teTotal);
+    setDelta('te-total-d', teTotal, prev?.test_executions?.total, true);
     set('te-done', teDone);
     set('te-open', teOpen);
     setW('te-bar', pct(teDone, teTotal));
     makeDoughnut('te-chart', teByS);
 
-    // Vulnerabilities
-    const vOpen = countOpen(vulnByS);
-    const vDone = vulnTotal - vOpen;
+    // ── Vulnerabilities
+    const vulnItems = data.vulnerabilities?.items || [];
+    const vulnTotal = data.vulnerabilities?.total || vulnItems.length;
+    const vulnByP   = data.vulnerabilities?.by_priority || {};
+    const vulnByS   = data.vulnerabilities?.by_status   || {};
+    const vOpen     = countOpen(vulnByS);
+    const vDone     = vulnTotal - vOpen;
+
     set('vuln-total', vulnTotal);
+    setDelta('vuln-total-d', vulnTotal, prev?.vulnerabilities?.total, false); // fewer = good
     set('vuln-open', vOpen);
     set('vuln-done', vDone);
     setW('vuln-bar', pct(vOpen, vulnTotal));
     makeDoughnut('vuln-chart', vulnByP, ['#C64A9B','#FF5000','#F5BD47','rgba(255,255,255,0.1)']);
-    renderTable('vuln-table', vulnItems.map(toNode), vulnTotal, 'https://zededa.atlassian.net/issues/?jql=project%3DEVM%20AND%20created%20%3E%3D%20startOfQuarter()');
+    renderTable('vuln-table', vulnItems.map(toNode), vulnTotal,
+      'https://zededa.atlassian.net/issues/?jql=project%3DEVM%20AND%20created%20%3E%3D%20startOfQuarter()');
 
-    // Bugs
-    const bugOpen = countOpen(bugByS);
-    const bugDone = bugTotal - bugOpen;
+    // ── Bugs
+    const bugItems = data.bugs?.items || [];
+    const bugTotal = data.bugs?.total || bugItems.length;
+    const bugByS   = data.bugs?.by_status || {};
+    const bugOpen  = countOpen(bugByS);
+    const bugDone  = bugTotal - bugOpen;
+
     set('bug-total', bugTotal);
+    setDelta('bug-total-d', bugTotal, prev?.bugs?.total, false); // fewer = good
     set('bug-open', bugOpen);
     set('bug-done', bugDone);
     setW('bug-bar', pct(bugOpen, bugTotal));
     renderItems('bug-list', bugItems.map(toNode), true);
 
-    set('ts', cachedAt ? 'Updated ' + new Date(cachedAt).toLocaleString() : 'Live');
+    set('ts', data.refreshed_at ? 'Fetched ' + new Date(data.refreshed_at).toLocaleString() : 'Live');
 
   } catch(e) {
     showErr('Failed to load EVE metrics: ' + e.message + '. Is the backend running?');
+  } finally {
+    setLoading(false);
   }
 }
 
-loadData(false);
-setInterval(()=>loadData(false), 5*60*1000);
+initPeriods();
+setInterval(() => loadData(false), 5*60*1000);
 </script>
 </body>
 </html>

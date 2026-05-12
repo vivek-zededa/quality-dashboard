@@ -1,10 +1,12 @@
 """
 ZEDEDA ZEDCloud Quality Dashboard — Backend
 FastAPI server that polls Jira every 20 minutes and serves cached metrics.
+Stores historical snapshots in SQLite keyed by (product, period).
 """
 
 import os
 import json
+import sqlite3
 import asyncio
 import logging
 from datetime import datetime, timezone
@@ -25,8 +27,7 @@ JIRA_API_TOKEN = os.environ.get("JIRA_API_TOKEN", "")
 REFRESH_MIN    = int(os.environ.get("REFRESH_MINUTES", "20"))
 PORT           = int(os.environ.get("PORT", "8080"))
 
-CACHE_PATH     = Path("/tmp/quality_cache.json")
-EVE_CACHE_PATH = Path("/tmp/eve_quality_cache.json")
+DB_PATH = Path("/tmp/quality_dashboard.db")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("quality-dashboard")
@@ -36,9 +37,50 @@ app = FastAPI(title="ZEDCloud Quality Dashboard API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+# ── SQLite ────────────────────────────────────────────────────────────────────
+
+def db_init():
+    with sqlite3.connect(str(DB_PATH)) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS snapshots (
+                product     TEXT NOT NULL,
+                period      TEXT NOT NULL,
+                data        TEXT NOT NULL,
+                captured_at TEXT NOT NULL,
+                PRIMARY KEY (product, period)
+            )
+        """)
+
+
+def db_save(product: str, period: str, data: dict):
+    with sqlite3.connect(str(DB_PATH)) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO snapshots (product, period, data, captured_at) VALUES (?,?,?,?)",
+            (product, period, json.dumps(data), data["refreshed_at"]),
+        )
+
+
+def db_load(product: str, period: str) -> Optional[dict]:
+    with sqlite3.connect(str(DB_PATH)) as conn:
+        row = conn.execute(
+            "SELECT data FROM snapshots WHERE product=? AND period=?",
+            (product, period),
+        ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def db_periods(product: str) -> list[str]:
+    with sqlite3.connect(str(DB_PATH)) as conn:
+        rows = conn.execute(
+            "SELECT period FROM snapshots WHERE product=? ORDER BY period",
+            (product,),
+        ).fetchall()
+    return [r[0] for r in rows]
+
 
 # ── Jira helpers ─────────────────────────────────────────────────────────────
 
@@ -53,7 +95,6 @@ def jira_headers():
 
 
 async def jql_count(client: httpx.AsyncClient, jql: str) -> int:
-    """Return total issue count for a JQL without fetching all issues."""
     resp = await client.post(
         f"{JIRA_BASE_URL}/rest/api/3/search",
         headers=jira_headers(),
@@ -70,7 +111,6 @@ async def jql_issues(
     fields: list[str],
     max_results: int = 100,
 ) -> tuple[int, list[dict]]:
-    """Return (total, issues[]) for a JQL query."""
     resp = await client.post(
         f"{JIRA_BASE_URL}/rest/api/3/search",
         headers=jira_headers(),
@@ -84,28 +124,42 @@ async def jql_issues(
 
 # ── Quarter helpers ───────────────────────────────────────────────────────────
 
-def quarter_start() -> str:
-    """Returns ISO date string for start of current quarter."""
-    now = datetime.now(timezone.utc)
-    q_month = ((now.month - 1) // 3) * 3 + 1
-    return datetime(now.year, q_month, 1, tzinfo=timezone.utc).strftime("%Y-%m-%d")
+def quarter_bounds(label: Optional[str] = None) -> tuple[str, str]:
+    """Parse 'Q2 2026' → ('2026-04-01', '2026-07-01'). None = current quarter."""
+    if label:
+        q_str, year_str = label.split()
+        q_num = int(q_str[1])
+        year  = int(year_str)
+    else:
+        now   = datetime.now(timezone.utc)
+        q_num = (now.month - 1) // 3 + 1
+        year  = now.year
+    q_month   = (q_num - 1) * 3 + 1
+    start     = datetime(year, q_month, 1, tzinfo=timezone.utc)
+    end_month = q_month + 3
+    end_year  = year + (1 if end_month > 12 else 0)
+    end_month = end_month if end_month <= 12 else end_month - 12
+    end       = datetime(end_year, end_month, 1, tzinfo=timezone.utc)
+    return start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
 
 
-def quarter_label() -> str:
+def quarter_label(label: Optional[str] = None) -> str:
+    if label:
+        return label
     now = datetime.now(timezone.utc)
-    q = (now.month - 1) // 3 + 1
+    q   = (now.month - 1) // 3 + 1
     return f"Q{q} {now.year}"
 
 
 # ── Data refresh ─────────────────────────────────────────────────────────────
 
-async def refresh_metrics() -> dict:
-    log.info("Refreshing metrics from Jira…")
-    qs = quarter_start()
+async def refresh_metrics(period: Optional[str] = None) -> dict:
+    label = quarter_label(period)
+    qs, qe = quarter_bounds(period)
+    log.info(f"Refreshing ZC metrics for {label}…")
 
     try:
         async with httpx.AsyncClient() as client:
-            # Run all queries concurrently
             (
                 feat_result,
                 exec_result,
@@ -115,47 +169,33 @@ async def refresh_metrics() -> dict:
                 bug_zc_result,
                 all_exec_result,
             ) = await asyncio.gather(
-                # 1. Stories in ZEDCLOUD this quarter
                 jql_issues(client,
-                    f"project = ZEDCLOUD AND issuetype = Story AND created >= '{qs}' ORDER BY created DESC",
+                    f"project = ZEDCLOUD AND issuetype = Story AND created >= '{qs}' AND created < '{qe}' ORDER BY created DESC",
                     ["summary", "status", "fixVersions", "priority", "created"],
                     max_results=100),
-
-                # 2. Test Executions in SYSTEST this quarter
                 jql_issues(client,
-                    f"project = SYSTEST AND issuetype = 'Test Execution' AND created >= '{qs}' ORDER BY created DESC",
+                    f"project = SYSTEST AND issuetype = 'Test Execution' AND created >= '{qs}' AND created < '{qe}' ORDER BY created DESC",
                     ["summary", "status", "created", "assignee"],
                     max_results=100),
-
-                # 3. Test Cases total count this quarter
                 jql_count(client,
-                    f"project = SYSTEST AND issuetype = 'Test' AND created >= '{qs}'"),
-
-                # 4. Bugs – Escaped Defects (CI)
+                    f"project = SYSTEST AND issuetype = 'Test' AND created >= '{qs}' AND created < '{qe}'"),
                 jql_issues(client,
-                    f"project = CI AND created >= '{qs}' ORDER BY priority ASC",
+                    f"project = CI AND created >= '{qs}' AND created < '{qe}' ORDER BY priority ASC",
                     ["summary", "status", "priority", "created"],
                     max_results=100),
-
-                # 5. Bugs – Internally Discovered (CSD)
                 jql_issues(client,
-                    f"project = CSD AND created >= '{qs}' ORDER BY priority ASC",
+                    f"project = CSD AND created >= '{qs}' AND created < '{qe}' ORDER BY priority ASC",
                     ["summary", "status", "priority", "created"],
                     max_results=100),
-
-                # 6. Bugs – ZEDCLOUD project
                 jql_issues(client,
-                    f"project = ZEDCLOUD AND issuetype = Bug AND created >= '{qs}' ORDER BY priority ASC",
+                    f"project = ZEDCLOUD AND issuetype = Bug AND created >= '{qs}' AND created < '{qe}' ORDER BY priority ASC",
                     ["summary", "status", "priority", "created"],
                     max_results=100),
-
-                # 7. All Test Executions ever (for regression trend - last 90 days)
                 jql_issues(client,
-                    "project = SYSTEST AND issuetype = 'Test Execution' AND created >= -90d ORDER BY created ASC",
+                    f"project = SYSTEST AND issuetype = 'Test Execution' AND created >= '{qs}' AND created < '{qe}' ORDER BY created ASC",
                     ["summary", "status", "created"],
                     max_results=100),
             )
-
     except httpx.HTTPStatusError as e:
         log.error(f"Jira API error: {e.response.status_code} — {e.response.text[:200]}")
         raise
@@ -163,7 +203,6 @@ async def refresh_metrics() -> dict:
         log.error(f"Error fetching from Jira: {e}")
         raise
 
-    # ── Process features ──────────────────────────────────────────────────────
     feat_total, feat_issues = feat_result
     feat_by_status: dict[str, int] = {}
     feat_list = []
@@ -179,7 +218,6 @@ async def refresh_metrics() -> dict:
             "url":     f"{JIRA_BASE_URL}/browse/{issue['key']}",
         })
 
-    # ── Process test executions ───────────────────────────────────────────────
     exec_total, exec_issues = exec_result
     exec_by_status: dict[str, int] = {}
     exec_list = []
@@ -197,19 +235,18 @@ async def refresh_metrics() -> dict:
             "url":      f"{JIRA_BASE_URL}/browse/{issue['key']}",
         })
 
-    # ── Process bugs ──────────────────────────────────────────────────────────
-    ci_total, ci_issues   = bug_ci_result
-    csd_total, csd_issues = bug_csd_result
+    ci_total, ci_issues         = bug_ci_result
+    csd_total, csd_issues       = bug_csd_result
     zc_bug_total, zc_bug_issues = bug_zc_result
 
-    all_bugs = ci_issues + csd_issues + zc_bug_issues
+    all_bugs  = ci_issues + csd_issues + zc_bug_issues
     bug_total = ci_total + csd_total + zc_bug_total
     bug_by_priority: dict[str, int] = {}
     bug_by_status: dict[str, int]   = {}
     bug_list = []
 
     for issue in all_bugs:
-        f = issue.get("fields", {})
+        f        = issue.get("fields", {})
         priority = (f.get("priority") or {}).get("name", "Unknown")
         status   = f.get("status", {}).get("name", "Unknown")
         bug_by_priority[priority] = bug_by_priority.get(priority, 0) + 1
@@ -223,12 +260,12 @@ async def refresh_metrics() -> dict:
             "url":      f"{JIRA_BASE_URL}/browse/{issue['key']}",
         })
 
-    # ── Regression trend (last 90 days, by week) ──────────────────────────────
-    _, all_exec = all_exec_result
+    _, all_exec      = all_exec_result
     regression_trend = _build_weekly_trend(all_exec)
 
     metrics = {
-        "quarter":      quarter_label(),
+        "period":       label,
+        "quarter":      label,
         "refreshed_at": datetime.now(timezone.utc).isoformat(),
         "features": {
             "total":     feat_total,
@@ -255,16 +292,15 @@ async def refresh_metrics() -> dict:
         "regression_trend": regression_trend,
     }
 
-    # Save to cache
-    CACHE_PATH.write_text(json.dumps(metrics, indent=2))
-    log.info(f"ZC metrics refreshed. Features={feat_total}, TestExec={exec_total}, Bugs={bug_total}")
+    db_save("zc", label, metrics)
+    log.info(f"ZC {label}: Features={feat_total}, TestExec={exec_total}, Bugs={bug_total}")
     return metrics
 
 
-async def refresh_eve_metrics() -> dict:
-    """Refresh EVE-OS quality metrics from Jira."""
-    log.info("Refreshing EVE metrics from Jira…")
-    qs = quarter_start()
+async def refresh_eve_metrics(period: Optional[str] = None) -> dict:
+    label = quarter_label(period)
+    qs, qe = quarter_bounds(period)
+    log.info(f"Refreshing EVE metrics for {label}…")
 
     try:
         async with httpx.AsyncClient() as client:
@@ -274,27 +310,20 @@ async def refresh_eve_metrics() -> dict:
                 vuln_result,
                 bug_result,
             ) = await asyncio.gather(
-                # 1. EVE feature stories (EV project)
                 jql_issues(client,
-                    f"project = EV AND issuetype = Story AND created >= '{qs}' ORDER BY created DESC",
+                    f"project = EV AND issuetype = Story AND created >= '{qs}' AND created < '{qe}' ORDER BY created DESC",
                     ["summary", "status", "priority", "created"],
                     max_results=100),
-
-                # 2. EVE test executions (SYSTEST with EVE in summary)
                 jql_issues(client,
-                    f"project = SYSTEST AND issuetype = 'Test Execution' AND summary ~ 'EVE' AND created >= '{qs}' ORDER BY created DESC",
+                    f"project = SYSTEST AND issuetype = 'Test Execution' AND summary ~ 'EVE' AND created >= '{qs}' AND created < '{qe}' ORDER BY created DESC",
                     ["summary", "status", "created", "assignee"],
                     max_results=100),
-
-                # 3. EVE vulnerabilities (EVM project)
                 jql_issues(client,
-                    f"project = EVM AND created >= '{qs}' ORDER BY priority ASC",
+                    f"project = EVM AND created >= '{qs}' AND created < '{qe}' ORDER BY priority ASC",
                     ["summary", "status", "priority", "created"],
                     max_results=100),
-
-                # 4. EVE bugs (EV project bugs)
                 jql_issues(client,
-                    f"project = EV AND issuetype = Bug AND created >= '{qs}' ORDER BY priority ASC",
+                    f"project = EV AND issuetype = Bug AND created >= '{qs}' AND created < '{qe}' ORDER BY priority ASC",
                     ["summary", "status", "priority", "created"],
                     max_results=100),
             )
@@ -308,36 +337,65 @@ async def refresh_eve_metrics() -> dict:
     feat_total, feat_issues = feat_result
     exec_total, exec_issues = exec_result
     vuln_total, vuln_issues = vuln_result
-    bug_total, bug_issues   = bug_result
+    bug_total,  bug_issues  = bug_result
+
+    def proc_items(issues: list[dict]) -> tuple[list[dict], dict, dict]:
+        result, by_status, by_priority = [], {}, {}
+        for issue in issues:
+            f        = issue.get("fields", {})
+            status   = f.get("status", {}).get("name", "Unknown")
+            priority = (f.get("priority") or {}).get("name", "Unknown")
+            by_status[status]     = by_status.get(status, 0) + 1
+            by_priority[priority] = by_priority.get(priority, 0) + 1
+            result.append({
+                "key":      issue["key"],
+                "summary":  f.get("summary", ""),
+                "status":   status,
+                "priority": priority,
+                "created":  f.get("created", ""),
+                "url":      f"{JIRA_BASE_URL}/browse/{issue['key']}",
+            })
+        return result, by_status, by_priority
+
+    feat_list, feat_by_s, _         = proc_items(feat_issues)
+    exec_list, exec_by_s, _         = proc_items(exec_issues)
+    vuln_list, vuln_by_s, vuln_by_p = proc_items(vuln_issues)
+    bug_list,  bug_by_s,  bug_by_p  = proc_items(bug_issues)
 
     eve_metrics = {
-        "quarter":      quarter_label(),
+        "period":       label,
+        "quarter":      label,
         "refreshed_at": datetime.now(timezone.utc).isoformat(),
         "features": {
             "total":     feat_total,
-            "items":     feat_issues[:50],
+            "by_status": feat_by_s,
+            "items":     feat_list[:50],
         },
         "test_executions": {
             "total":     exec_total,
-            "items":     exec_issues[:50],
+            "by_status": exec_by_s,
+            "items":     exec_list[:50],
         },
         "vulnerabilities": {
-            "total":     vuln_total,
-            "items":     vuln_issues[:50],
+            "total":       vuln_total,
+            "by_status":   vuln_by_s,
+            "by_priority": vuln_by_p,
+            "items":       vuln_list[:50],
         },
         "bugs": {
-            "total":     bug_total,
-            "items":     bug_issues[:50],
+            "total":       bug_total,
+            "by_status":   bug_by_s,
+            "by_priority": bug_by_p,
+            "items":       bug_list[:50],
         },
     }
 
-    EVE_CACHE_PATH.write_text(json.dumps(eve_metrics, indent=2))
-    log.info(f"EVE metrics refreshed. Features={feat_total}, TestExec={exec_total}, Vulns={vuln_total}, Bugs={bug_total}")
+    db_save("eve", label, eve_metrics)
+    log.info(f"EVE {label}: Features={feat_total}, TestExec={exec_total}, Vulns={vuln_total}, Bugs={bug_total}")
     return eve_metrics
 
 
 def _build_weekly_trend(exec_issues: list[dict]) -> list[dict]:
-    """Group test executions by week and count done/in-progress/backlog."""
     from collections import defaultdict
     weeks: dict[str, dict] = defaultdict(lambda: {"done": 0, "in_progress": 0, "other": 0})
     for issue in exec_issues:
@@ -345,10 +403,9 @@ def _build_weekly_trend(exec_issues: list[dict]) -> list[dict]:
         if not created:
             continue
         try:
-            dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
-            # ISO week key
+            dt       = datetime.fromisoformat(created.replace("Z", "+00:00"))
             week_key = dt.strftime("%Y-W%V")
-            status = (issue.get("fields", {}).get("status", {}).get("name", "") or "").lower()
+            status   = (issue.get("fields", {}).get("status", {}).get("name", "") or "").lower()
             if status == "done":
                 weeks[week_key]["done"] += 1
             elif "progress" in status:
@@ -366,10 +423,10 @@ scheduler = AsyncIOScheduler()
 
 @app.on_event("startup")
 async def startup():
+    db_init()
     if not JIRA_EMAIL or not JIRA_API_TOKEN:
         log.warning("JIRA_EMAIL or JIRA_API_TOKEN not set — API calls will fail.")
     else:
-        # Initial refresh — both ZC and EVE metrics in parallel
         try:
             await asyncio.gather(
                 refresh_metrics(),
@@ -379,21 +436,8 @@ async def startup():
         except Exception as e:
             log.error(f"Initial metrics refresh failed: {e}")
 
-    # Schedule periodic refresh
-    scheduler.add_job(
-        refresh_metrics,
-        "interval",
-        minutes=REFRESH_MIN,
-        id="refresh_metrics",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        refresh_eve_metrics,
-        "interval",
-        minutes=REFRESH_MIN,
-        id="refresh_eve_metrics",
-        replace_existing=True,
-    )
+    scheduler.add_job(refresh_metrics,     "interval", minutes=REFRESH_MIN, id="refresh_zc",  replace_existing=True)
+    scheduler.add_job(refresh_eve_metrics, "interval", minutes=REFRESH_MIN, id="refresh_eve", replace_existing=True)
     scheduler.start()
     log.info(f"Scheduler started — refreshing every {REFRESH_MIN} minutes.")
 
@@ -406,50 +450,69 @@ async def shutdown():
 # ── API Routes ────────────────────────────────────────────────────────────────
 
 @app.get("/api/metrics")
-async def get_metrics():
-    """Return cached metrics (fast — served from file cache)."""
-    if CACHE_PATH.exists():
-        return json.loads(CACHE_PATH.read_text())
-    # No cache yet — do a live fetch
+async def get_metrics(period: Optional[str] = None):
+    label  = quarter_label(period)
+    cached = db_load("zc", label)
+    if cached:
+        return cached
     try:
-        return await refresh_metrics()
+        return await refresh_metrics(period)
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Jira unavailable: {e}")
 
 
 @app.get("/api/eve-metrics")
-async def get_eve_metrics():
-    """Return cached EVE-OS quality metrics."""
-    if EVE_CACHE_PATH.exists():
-        return json.loads(EVE_CACHE_PATH.read_text())
+async def get_eve_metrics(period: Optional[str] = None):
+    label  = quarter_label(period)
+    cached = db_load("eve", label)
+    if cached:
+        return cached
     try:
-        return await refresh_eve_metrics()
+        return await refresh_eve_metrics(period)
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Jira unavailable: {e}")
 
 
 @app.post("/api/refresh")
-async def trigger_refresh():
-    """Manually trigger a full data refresh (ZC + EVE)."""
+async def trigger_refresh(period: Optional[str] = None):
     try:
-        zc, eve = await asyncio.gather(
-            refresh_metrics(),
-            refresh_eve_metrics(),
+        zc, _ = await asyncio.gather(
+            refresh_metrics(period),
+            refresh_eve_metrics(period),
         )
-        return {"status": "ok", "refreshed_at": zc["refreshed_at"]}
+        return {"status": "ok", "period": quarter_label(period), "refreshed_at": zc["refreshed_at"]}
     except Exception as e:
         raise HTTPException(status_code=503, detail=str(e))
 
 
+@app.get("/api/periods")
+async def get_periods():
+    """List all quarters with stored data, plus the current quarter."""
+    current     = quarter_label()
+    zc_periods  = db_periods("zc")
+    eve_periods = db_periods("eve")
+    if current not in zc_periods:
+        zc_periods.append(current)
+    if current not in eve_periods:
+        eve_periods.append(current)
+    return {"zc": sorted(zc_periods), "eve": sorted(eve_periods)}
+
+
 @app.get("/api/health")
 async def health():
+    current = quarter_label()
+    cached  = db_load("zc", current)
     cache_age_s: Optional[float] = None
-    if CACHE_PATH.exists():
-        mtime = CACHE_PATH.stat().st_mtime
-        cache_age_s = (datetime.now().timestamp() - mtime)
+    if cached:
+        try:
+            captured    = datetime.fromisoformat(cached["refreshed_at"])
+            cache_age_s = (datetime.now(timezone.utc) - captured).total_seconds()
+        except Exception:
+            pass
     return {
-        "status": "ok",
+        "status":          "ok",
         "jira_configured": bool(JIRA_EMAIL and JIRA_API_TOKEN),
+        "current_period":  current,
         "cache_age_seconds": cache_age_s,
     }
 
@@ -470,7 +533,6 @@ if FRONTEND_DIR.exists():
     async def serve_eve():
         return FileResponse(str(FRONTEND_DIR / "eve.html"))
 
-    # Serve other static assets (JS, CSS if any)
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="static")
 else:
     @app.get("/")
