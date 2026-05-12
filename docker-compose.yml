@@ -1,0 +1,26 @@
+version: "3.9"
+
+services:
+  dashboard:
+    build: .
+    image: zededa/quality-dashboard:latest
+    container_name: quality-dashboard
+    restart: unless-stopped
+    ports:
+      - "8080:8080"          # Change left-side port if 8080 is taken on your host
+    env_file:
+      - .env
+    environment:
+      - PORT=8080
+      - REFRESH_MINUTES=20
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/health')"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"

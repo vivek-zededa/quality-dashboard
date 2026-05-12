@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ZEDEDA Quality Hub</title>
+<style>
+:root {
+  --petrol: #133844; --orange: #FF5000; --teal: #6EDBD5;
+  --slate:  #245868; --gold:   #F5BD47; --mag:   #C64A9B;
+  --green:  #7CC24D; color-scheme: light;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: Arial, Helvetica, sans-serif;
+  background: var(--petrol);
+  color: #fff;
+  min-height: 100vh;
+  display: flex; flex-direction: column;
+}
+body::before {
+  content: ''; height: 3px;
+  background: var(--orange);
+  display: block;
+}
+header {
+  padding: 28px 48px;
+  display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid rgba(110,219,213,0.15);
+  position: relative; overflow: hidden;
+}
+.mesh {
+  position: absolute; inset: 0; pointer-events: none;
+}
+.hdr-brand { position: relative; z-index: 1; display: flex; align-items: center; gap: 16px; }
+.hdr-icon { width: 48px; height: 48px; }
+.hdr-co { font-size: 10px; font-weight: 700; letter-spacing: 2.5px; color: var(--teal); text-transform: uppercase; margin-bottom: 3px; }
+.hdr-title { font-size: 24px; font-weight: 700; letter-spacing: -0.3px; }
+.hdr-right { position: relative; z-index: 1; text-align: right; }
+.hdr-sub { font-size: 12px; color: rgba(255,255,255,0.45); }
+.q-pill {
+  display: inline-block;
+  background: rgba(110,219,213,0.1); border: 1px solid rgba(110,219,213,0.25);
+  color: var(--teal); padding: 4px 14px; border-radius: 20px;
+  font-size: 12px; font-weight: 700; margin-bottom: 6px;
+}
+
+main {
+  flex: 1;
+  display: flex; align-items: center; justify-content: center;
+  padding: 48px;
+}
+
+.hub-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px;
+  max-width: 900px;
+  width: 100%;
+}
+
+.hub-card {
+  background: var(--slate);
+  border-radius: 14px;
+  padding: 36px 32px;
+  text-decoration: none;
+  color: #fff;
+  display: block;
+  position: relative;
+  overflow: hidden;
+  border-top: 3px solid transparent;
+  transition: transform 0.2s, box-shadow 0.2s;
+  box-shadow: 0 4px 24px rgba(0,0,0,0.25);
+}
+.hub-card:hover { transform: translateY(-3px); box-shadow: 0 8px 36px rgba(0,0,0,0.35); }
+.hub-card.zc { border-top-color: var(--teal); }
+.hub-card.eve { border-top-color: var(--gold); }
+
+.card-mesh {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0.07;
+}
+
+.card-icon {
+  width: 52px; height: 52px;
+  background: rgba(255,255,255,0.07);
+  border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 26px;
+  margin-bottom: 20px;
+  position: relative; z-index: 1;
+}
+.hub-card.zc  .card-icon { border: 1px solid rgba(110,219,213,0.3); }
+.hub-card.eve .card-icon { border: 1px solid rgba(245,189,71,0.3); }
+
+.card-label {
+  font-size: 9px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 1.5px;
+  margin-bottom: 6px;
+  position: relative; z-index: 1;
+}
+.hub-card.zc  .card-label { color: var(--teal); }
+.hub-card.eve .card-label { color: var(--gold); }
+
+.card-name {
+  font-size: 22px; font-weight: 700; letter-spacing: -0.3px;
+  margin-bottom: 10px;
+  position: relative; z-index: 1;
+}
+
+.card-desc {
+  font-size: 13px; color: rgba(255,255,255,0.55); line-height: 1.6;
+  margin-bottom: 24px;
+  position: relative; z-index: 1;
+}
+
+.card-cta {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 12px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.8px;
+  padding: 8px 18px;
+  border-radius: 7px;
+  position: relative; z-index: 1;
+}
+.hub-card.zc  .card-cta { background: rgba(110,219,213,0.15); color: var(--teal); border: 1px solid rgba(110,219,213,0.3); }
+.hub-card.eve .card-cta { background: rgba(245,189,71,0.12); color: var(--gold);  border: 1px solid rgba(245,189,71,0.25); }
+.hub-card:hover .card-cta { opacity: 0.85; }
+
+.card-tags {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin-bottom: 20px;
+  position: relative; z-index: 1;
+}
+.tag {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.1);
+  color: rgba(255,255,255,0.5);
+  padding: 3px 9px;
+  border-radius: 12px;
+  font-size: 10px; font-weight: 600;
+}
+
+footer {
+  padding: 20px 48px;
+  border-top: 1px solid rgba(110,219,213,0.1);
+  display: flex; align-items: center; justify-content: space-between;
+}
+.footer-brand { font-size: 10px; font-weight: 700; letter-spacing: 2px; color: rgba(255,255,255,0.25); text-transform: uppercase; }
+.footer-note { font-size: 11px; color: rgba(255,255,255,0.25); }
+
+@media (max-width: 700px) {
+  .hub-grid { grid-template-columns: 1fr; }
+  header { padding: 20px 24px; flex-direction: column; gap: 12px; text-align: center; }
+  main { padding: 24px; }
+}
+</style>
+</head>
+<body>
+
+<body::before></body::before>
+
+<header>
+  <svg class="mesh" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <pattern id="mp" width="70" height="70" patternUnits="userSpaceOnUse">
+        <line x1="0" y1="0" x2="70" y2="70" stroke="#FF5000" stroke-width="0.6"/>
+        <line x1="0" y1="70" x2="70" y2="0" stroke="#FF5000" stroke-width="0.4"/>
+        <path d="M35,0 L70,35 L35,70 L0,35Z" fill="none" stroke="#6EDBD5" stroke-width="0.4"/>
+      </pattern>
+    </defs>
+    <rect width="100%" height="100%" fill="url(#mp)" opacity="0.12"/>
+  </svg>
+  <div class="hdr-brand">
+    <svg class="hdr-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="48" height="48" rx="10" fill="rgba(36,88,104,0.7)"/>
+      <path d="M24 6L42 24L24 42L6 24Z" fill="none" stroke="#FF5000" stroke-width="1.8"/>
+      <path d="M24 14L34 24L24 34L14 24Z" fill="none" stroke="#6EDBD5" stroke-width="1.4"/>
+      <path d="M24 20L28 24L24 28L20 24Z" fill="#FF5000"/>
+    </svg>
+    <div>
+      <div class="hdr-co">ZEDEDA</div>
+      <div class="hdr-title">Quality Hub</div>
+    </div>
+  </div>
+  <div class="hdr-right">
+    <div class="q-pill" id="q-pill">—</div>
+    <div class="hdr-sub">Live quality metrics · Refreshed every 20 min</div>
+  </div>
+</header>
+
+<main>
+  <div class="hub-grid">
+
+    <!-- ZEDEDA Cloud Card -->
+    <a class="hub-card zc" href="zedcloud.html">
+      <svg class="card-mesh" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <pattern id="cm1" width="50" height="50" patternUnits="userSpaceOnUse">
+            <line x1="0" y1="0" x2="50" y2="50" stroke="#6EDBD5" stroke-width="0.6"/>
+            <line x1="0" y1="50" x2="50" y2="0" stroke="#6EDBD5" stroke-width="0.4"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#cm1)"/>
+      </svg>
+      <div class="card-icon">☁️</div>
+      <div class="card-label">ZEDEDA Cloud</div>
+      <div class="card-name">ZEDEDA Cloud Quality</div>
+      <div class="card-tags">
+        <span class="tag">ZEDCLOUD</span>
+        <span class="tag">SYSTEST</span>
+        <span class="tag">CI · CSD</span>
+      </div>
+      <div class="card-desc">
+        Features delivered, test execution status, automated regression, and bug tracking for ZEDEDA Cloud releases.
+      </div>
+      <div class="card-cta">
+        Open Dashboard
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+      </div>
+    </a>
+
+    <!-- EVE Card -->
+    <a class="hub-card eve" href="eve.html">
+      <svg class="card-mesh" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <pattern id="cm2" width="50" height="50" patternUnits="userSpaceOnUse">
+            <line x1="0" y1="0" x2="50" y2="50" stroke="#F5BD47" stroke-width="0.6"/>
+            <line x1="0" y1="50" x2="50" y2="0" stroke="#F5BD47" stroke-width="0.4"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#cm2)"/>
+      </svg>
+      <div class="card-icon">🔷</div>
+      <div class="card-label">EVE-OS</div>
+      <div class="card-name">EVE-OS Quality</div>
+      <div class="card-tags">
+        <span class="tag">EV</span>
+        <span class="tag">SYSTEST</span>
+        <span class="tag">EVM</span>
+      </div>
+      <div class="card-desc">
+        EVE-OS feature delivery, test execution coverage, vulnerability management, and bug tracking by quarter.
+      </div>
+      <div class="card-cta">
+        Open Dashboard
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+      </div>
+    </a>
+
+  </div>
+</main>
+
+<footer>
+  <div class="footer-brand">ZEDEDA · Quality Hub</div>
+  <div class="footer-note">Data sourced from Jira · <span id="ts">—</span></div>
+</footer>
+
+<script>
+function q() {
+  const d = new Date();
+  return `Q${Math.ceil((d.getMonth()+1)/3)} ${d.getFullYear()}`;
+}
+document.getElementById('q-pill').textContent = q();
+document.getElementById('ts').textContent = `Updated ${new Date().toLocaleString()}`;
+</script>
+</body>
+</html>

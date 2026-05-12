@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EVE-OS Quality Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root {
+  --petrol: #133844; --orange: #FF5000; --teal: #6EDBD5;
+  --slate:  #245868; --gold:   #F5BD47; --mag:   #C64A9B;
+  --green:  #7CC24D;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: Arial, Helvetica, sans-serif;
+  background: var(--petrol); color: #fff;
+  min-height: 100vh; display: flex; flex-direction: column;
+}
+body::before { content:''; height:3px; background:var(--gold); display:block; }
+
+/* ── Header ── */
+header {
+  padding: 18px 40px;
+  display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid rgba(245,189,71,0.15);
+  position: relative; overflow: hidden;
+}
+.mesh { position: absolute; inset: 0; pointer-events: none; }
+.hdr-brand { position: relative; z-index:1; display:flex; align-items:center; gap:14px; }
+.hdr-icon { width:40px; height:40px; }
+.hdr-co { font-size:9px; font-weight:700; letter-spacing:2.5px; color:var(--gold); text-transform:uppercase; margin-bottom:2px; }
+.hdr-title { font-size:20px; font-weight:700; }
+.hdr-right { position:relative; z-index:1; display:flex; align-items:center; gap:14px; }
+.q-pill {
+  background:rgba(245,189,71,0.1); border:1px solid rgba(245,189,71,0.25);
+  color:var(--gold); padding:3px 12px; border-radius:20px; font-size:11px; font-weight:700;
+}
+.btn-refresh {
+  background:rgba(245,189,71,0.1); border:1px solid rgba(245,189,71,0.3);
+  color:var(--gold); padding:6px 16px; border-radius:7px;
+  font-size:11px; font-weight:700; cursor:pointer; letter-spacing:.5px;
+  transition: background .2s;
+}
+.btn-refresh:hover { background:rgba(245,189,71,0.2); }
+.btn-back {
+  color:rgba(255,255,255,0.4); font-size:11px; text-decoration:none;
+  display:flex; align-items:center; gap:5px;
+}
+.btn-back:hover { color:rgba(255,255,255,0.7); }
+
+/* ── Main layout ── */
+main { flex:1; padding:28px 40px; max-width:1200px; margin:0 auto; width:100%; }
+
+/* ── Stat cards ── */
+.stat-row { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-bottom:24px; }
+.stat-card {
+  background:var(--slate); border-radius:12px; padding:22px 20px;
+  border-top:3px solid var(--gold); position:relative; overflow:hidden;
+}
+.stat-card.vuln { border-top-color:var(--mag); }
+.stat-card.bugs { border-top-color:var(--orange); }
+.stat-label { font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:1.5px; color:rgba(255,255,255,0.45); margin-bottom:8px; }
+.stat-value { font-size:40px; font-weight:700; letter-spacing:-1px; line-height:1; }
+.stat-sub { font-size:10px; color:rgba(255,255,255,0.35); margin-top:6px; }
+.stat-bar { height:3px; background:rgba(255,255,255,0.08); border-radius:2px; margin-top:14px; }
+.stat-bar-fill { height:100%; border-radius:2px; background:var(--gold); transition:width .6s; }
+.stat-card.vuln .stat-bar-fill { background:var(--mag); }
+.stat-card.bugs .stat-bar-fill { background:var(--orange); }
+
+/* ── Sections ── */
+.section-row { display:grid; gap:20px; margin-bottom:20px; }
+.section-row.two { grid-template-columns:1fr 1fr; }
+.section-row.three { grid-template-columns:repeat(3,1fr); }
+.panel { background:var(--slate); border-radius:12px; padding:20px; }
+.panel-hdr {
+  font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:1.5px;
+  color:var(--gold); margin-bottom:14px; display:flex; align-items:center; gap:6px;
+}
+.panel-hdr.mag { color:var(--mag); }
+.panel-hdr.orange { color:var(--orange); }
+.chart-wrap { height:200px; position:relative; }
+
+/* ── Items ── */
+.item { display:flex; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid rgba(255,255,255,0.05); }
+.item:last-child { border-bottom:none; }
+.item-key { font-size:10px; font-weight:700; color:var(--gold); text-decoration:none; white-space:nowrap; }
+.item-key:hover { color:#fff; }
+.item-name { flex:1; font-size:11px; color:rgba(255,255,255,0.7); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.item-tags { display:flex; gap:4px; flex-shrink:0; }
+
+/* ── Badges ── */
+.b { font-size:9px; font-weight:700; padding:2px 7px; border-radius:10px; white-space:nowrap; }
+.b-done { background:rgba(255,80,0,0.18); color:var(--orange); }
+.b-prog { background:rgba(110,219,213,0.15); color:var(--teal); }
+.b-new  { background:rgba(245,189,71,0.15); color:var(--gold); }
+.b-todo { background:rgba(255,255,255,0.08); color:rgba(255,255,255,0.45); }
+.b-p1   { background:rgba(198,74,155,0.2); color:var(--mag); }
+.b-p2   { background:rgba(245,189,71,0.18); color:var(--gold); }
+.b-p3   { background:rgba(124,194,77,0.15); color:var(--green); }
+
+/* ── Table ── */
+table { width:100%; border-collapse:collapse; font-size:11px; }
+thead th { text-align:left; font-size:9px; text-transform:uppercase; letter-spacing:1px; color:rgba(255,255,255,0.35); padding:6px 8px; border-bottom:1px solid rgba(255,255,255,0.08); }
+tbody td { padding:7px 8px; border-bottom:1px solid rgba(255,255,255,0.04); color:rgba(255,255,255,0.75); }
+tbody tr:last-child td { border-bottom:none; }
+.td-s { max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+tbody a { color:var(--gold); text-decoration:none; font-weight:700; font-size:10px; }
+tbody a:hover { color:#fff; }
+.more-note { font-size:10px; color:rgba(255,255,255,0.3); margin-top:8px; text-align:center; }
+.see-all { color:var(--gold); }
+.empty { font-size:11px; color:rgba(255,255,255,0.3); text-align:center; padding:24px 0; }
+
+/* ── Error ── */
+.err { display:none; background:rgba(255,80,0,0.12); border:1px solid rgba(255,80,0,0.3); border-radius:8px; padding:10px 14px; font-size:11px; color:var(--orange); margin-bottom:16px; }
+
+/* ── Footer ── */
+footer { padding:14px 40px; border-top:1px solid rgba(245,189,71,0.1); display:flex; align-items:center; justify-content:space-between; }
+.footer-brand { font-size:9px; font-weight:700; letter-spacing:2px; color:rgba(255,255,255,0.2); text-transform:uppercase; }
+.footer-note { font-size:10px; color:rgba(255,255,255,0.2); }
+
+@media(max-width:900px) {
+  .stat-row { grid-template-columns:1fr 1fr; }
+  .section-row.three { grid-template-columns:1fr; }
+  .section-row.two { grid-template-columns:1fr; }
+  header { padding:14px 20px; flex-direction:column; gap:10px; }
+  main { padding:16px 20px; }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <svg class="mesh" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <pattern id="mp" width="60" height="60" patternUnits="userSpaceOnUse">
+        <line x1="0" y1="0" x2="60" y2="60" stroke="#F5BD47" stroke-width="0.5"/>
+        <line x1="0" y1="60" x2="60" y2="0" stroke="#F5BD47" stroke-width="0.4"/>
+        <path d="M30,0 L60,30 L30,60 L0,30Z" fill="none" stroke="#6EDBD5" stroke-width="0.35"/>
+      </pattern>
+    </defs>
+    <rect width="100%" height="100%" fill="url(#mp)" opacity="0.1"/>
+  </svg>
+  <div class="hdr-brand">
+    <a class="btn-back" href="index.html">← Hub</a>
+    <svg class="hdr-icon" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="40" height="40" rx="8" fill="rgba(36,88,104,0.7)"/>
+      <path d="M20 5L35 20L20 35L5 20Z" fill="none" stroke="#F5BD47" stroke-width="1.5"/>
+      <path d="M20 12L28 20L20 28L12 20Z" fill="none" stroke="#6EDBD5" stroke-width="1.2"/>
+      <path d="M20 17L23 20L20 23L17 20Z" fill="#F5BD47"/>
+    </svg>
+    <div>
+      <div class="hdr-co">EVE-OS</div>
+      <div class="hdr-title">Quality Dashboard</div>
+    </div>
+  </div>
+  <div class="hdr-right">
+    <span class="q-pill" id="q-pill">—</span>
+    <button class="btn-refresh" onclick="loadData(true)">↻ Refresh</button>
+  </div>
+</header>
+
+<main>
+  <div class="err" id="err-msg"></div>
+
+  <!-- Stat cards -->
+  <div class="stat-row">
+    <div class="stat-card">
+      <div class="stat-label">EVE Features</div>
+      <div class="stat-value" id="feat-total">—</div>
+      <div class="stat-sub"><span id="feat-done">—</span> Done · <span id="feat-open">—</span> Open</div>
+      <div class="stat-bar"><div class="stat-bar-fill" id="feat-bar" style="width:0%"></div></div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Test Executions (EVE)</div>
+      <div class="stat-value" id="te-total">—</div>
+      <div class="stat-sub"><span id="te-done">—</span> Done · <span id="te-open">—</span> Open</div>
+      <div class="stat-bar"><div class="stat-bar-fill" id="te-bar" style="width:0%"></div></div>
+    </div>
+    <div class="stat-card vuln">
+      <div class="stat-label">Vulnerabilities (EVM)</div>
+      <div class="stat-value" id="vuln-total">—</div>
+      <div class="stat-sub"><span id="vuln-open">—</span> Open · <span id="vuln-done">—</span> Resolved</div>
+      <div class="stat-bar"><div class="stat-bar-fill" id="vuln-bar" style="width:0%"></div></div>
+    </div>
+    <div class="stat-card bugs">
+      <div class="stat-label">EVE Bugs</div>
+      <div class="stat-value" id="bug-total">—</div>
+      <div class="stat-sub"><span id="bug-open">—</span> Open · <span id="bug-done">—</span> Resolved</div>
+      <div class="stat-bar"><div class="stat-bar-fill" id="bug-bar" style="width:0%"></div></div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="section-row three">
+    <div class="panel">
+      <div class="panel-hdr">Feature Status</div>
+      <div class="chart-wrap"><canvas id="feat-chart"></canvas></div>
+    </div>
+    <div class="panel">
+      <div class="panel-hdr">Test Execution Status</div>
+      <div class="chart-wrap"><canvas id="te-chart"></canvas></div>
+    </div>
+    <div class="panel">
+      <div class="panel-hdr mag">Vulnerability Priority</div>
+      <div class="chart-wrap"><canvas id="vuln-chart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Items -->
+  <div class="section-row two">
+    <div class="panel">
+      <div class="panel-hdr">Recent EVE Features</div>
+      <div id="feat-list"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-hdr orange">Recent EVE Bugs</div>
+      <div id="bug-list"></div>
+    </div>
+  </div>
+
+  <!-- Vulnerabilities table -->
+  <div class="section-row" style="grid-template-columns:1fr">
+    <div class="panel">
+      <div class="panel-hdr mag">Vulnerability Tracking (EVM)</div>
+      <div id="vuln-table"></div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="footer-brand">ZEDEDA · EVE-OS Quality</div>
+  <div class="footer-note">Data from Jira · <span id="ts">—</span></div>
+</footer>
+
+<script>
+const JIRA_BASE = 'https://zededa.atlassian.net';
+const CH = {};
+
+function q() {
+  const d = new Date();
+  return 'Q' + Math.ceil((d.getMonth()+1)/3) + ' ' + d.getFullYear();
+}
+document.getElementById('q-pill').textContent = q();
+
+function pct(a,b){ return b>0 ? Math.min(100,Math.round(a/b*100)) : 0; }
+function set(id,v){ const e=document.getElementById(id); if(e) e.textContent = v??'—'; }
+function setW(id,p){ const e=document.getElementById(id); if(e) e.style.width=p+'%'; }
+function showErr(msg){ const e=document.getElementById('err-msg'); if(e){e.style.display='block';e.textContent=msg;} }
+
+function bStatus(name){
+  const n=(name||'').toLowerCase();
+  if(n==='done') return '<span class="b b-done">Done</span>';
+  if(n.includes('progress')) return '<span class="b b-prog">In Progress</span>';
+  if(n==='new') return '<span class="b b-new">New</span>';
+  return '<span class="b b-todo">'+(name||'To Do')+'</span>';
+}
+function bPriority(name){
+  const n=(name||'').toLowerCase();
+  if(n==='p1'||n==='critical'||n==='highest') return '<span class="b b-p1">'+(name||'P1')+'</span>';
+  if(n==='p2'||n==='high') return '<span class="b b-p2">'+(name||'P2')+'</span>';
+  return '<span class="b b-p3">'+(name||'P3+')+'</span>';
+}
+function fmtDate(iso){
+  if(!iso) return '—';
+  return new Date(iso).toLocaleDateString('en-US',{month:'short',day:'numeric'});
+}
+function aggStatus(items){
+  const m={};
+  for(const n of items){ const s=n.fields?.status?.name||'Unknown'; m[s]=(m[s]||0)+1; }
+  return m;
+}
+function aggPriority(items){
+  const m={};
+  for(const n of items){ const p=n.fields?.priority?.name||'Unknown'; m[p]=(m[p]||0)+1; }
+  return m;
+}
+function countOpen(byStatus){
+  let open=0;
+  for(const [k,v] of Object.entries(byStatus)){
+    if(!['done','resolved','closed'].includes(k.toLowerCase())) open+=v;
+  }
+  return open;
+}
+
+function makeDoughnut(id, data, colors){
+  const ctx=document.getElementById(id); if(!ctx) return;
+  if(CH[id]) CH[id].destroy();
+  const labels=Object.keys(data);
+  const vals=Object.values(data);
+  const bgColors=colors||labels.map(l=>{
+    const ll=l.toLowerCase();
+    if(ll==='done') return '#FF5000';
+    if(ll.includes('progress')) return '#6EDBD5';
+    return 'rgba(255,255,255,0.1)';
+  });
+  CH[id]=new Chart(ctx,{
+    type:'doughnut',
+    data:{labels,datasets:[{data:vals,backgroundColor:bgColors,borderWidth:2,borderColor:'#245868'}]},
+    options:{
+      responsive:true,maintainAspectRatio:false,cutout:'62%',
+      plugins:{legend:{position:'bottom',labels:{color:'rgba(255,255,255,0.65)',font:{size:10,family:'Arial'},padding:8,usePointStyle:true}}}
+    }
+  });
+}
+
+function renderItems(containerId, nodes, showPriority){
+  const el=document.getElementById(containerId); if(!el) return;
+  if(!nodes||nodes.length===0){el.innerHTML='<div class="empty">No items found this quarter</div>';return;}
+  el.innerHTML=nodes.slice(0,20).map(n=>{
+    const f=n.fields||{};
+    return '<div class="item">' +
+      '<a class="item-key" href="'+JIRA_BASE+'/browse/'+n.key+'" target="_blank">'+n.key+'</a>' +
+      '<span class="item-name" title="'+(f.summary||'').replace(/"/g,'&quot;')+'">'+(f.summary||n.key)+'</span>' +
+      '<span class="item-tags">'+(showPriority?bPriority(f.priority?.name):'')+bStatus(f.status?.name)+'</span>' +
+    '</div>';
+  }).join('');
+}
+
+function renderTable(containerId, nodes, total, jiraUrl){
+  const el=document.getElementById(containerId); if(!el) return;
+  if(!nodes||nodes.length===0){el.innerHTML='<div class="empty">No items found this quarter</div>';return;}
+  el.innerHTML='<table><thead><tr><th>Key</th><th>Summary</th><th>Priority</th><th>Status</th><th>Created</th></tr></thead><tbody>'+
+    nodes.slice(0,30).map(n=>{
+      const f=n.fields||{};
+      return '<tr>'+
+        '<td><a href="'+JIRA_BASE+'/browse/'+n.key+'" target="_blank">'+n.key+'</a></td>'+
+        '<td class="td-s" title="'+(f.summary||'').replace(/"/g,'&quot;')+'">'+(f.summary||'—')+'</td>'+
+        '<td>'+bPriority(f.priority?.name)+'</td>'+
+        '<td>'+bStatus(f.status?.name)+'</td>'+
+        '<td>'+fmtDate(f.created)+'</td>'+
+      '</tr>';
+    }).join('')+
+  '</tbody></table>'+
+  (total>30?'<div class="more-note">Showing 30 of '+total+'. <a class="see-all" href="'+jiraUrl+'" target="_blank">View all in Jira →</a></div>':'');
+}
+
+async function loadData(force){
+  try {
+    if(force){ await fetch('/api/refresh',{method:'POST'}); }
+    const r = await fetch('/api/eve-metrics');
+    const data = await r.json();
+
+    if(data.error){ showErr('Backend error: '+data.error); return; }
+
+    function toNode(item) {
+      return { key: item.key, fields: {
+        summary: item.summary, status: { name: item.status },
+        priority: { name: item.priority }, created: item.created
+      }};
+    }
+
+    const featItems = data.features?.items || [];
+    const featTotal = data.features?.total || featItems.length;
+    const featByS   = aggStatus(featItems.map(toNode));
+
+    const teItems   = data.test_executions?.items || [];
+    const teTotal   = data.test_executions?.total || teItems.length;
+    const teByS     = aggStatus(teItems.map(toNode));
+
+    const vulnItems = data.vulnerabilities?.items || [];
+    const vulnTotal = data.vulnerabilities?.total || vulnItems.length;
+    const vulnByP   = aggPriority(vulnItems.map(toNode));
+    const vulnByS   = aggStatus(vulnItems.map(toNode));
+
+    const bugItems  = data.bugs?.items || [];
+    const bugTotal  = data.bugs?.total || bugItems.length;
+    const bugByS    = aggStatus(bugItems.map(toNode));
+
+    const cachedAt  = data.refreshed_at;
+
+    // Features
+    const fDone = featByS['Done']||0;
+    const fOpen = countOpen(featByS);
+    set('feat-total', featTotal);
+    set('feat-done', fDone);
+    set('feat-open', fOpen);
+    setW('feat-bar', pct(fDone, featTotal));
+    makeDoughnut('feat-chart', featByS);
+    renderItems('feat-list', featItems.map(toNode), false);
+
+    // Test executions
+    const teDone = teByS['Done']||0;
+    const teOpen = countOpen(teByS);
+    set('te-total', teTotal);
+    set('te-done', teDone);
+    set('te-open', teOpen);
+    setW('te-bar', pct(teDone, teTotal));
+    makeDoughnut('te-chart', teByS);
+
+    // Vulnerabilities
+    const vOpen = countOpen(vulnByS);
+    const vDone = vulnTotal - vOpen;
+    set('vuln-total', vulnTotal);
+    set('vuln-open', vOpen);
+    set('vuln-done', vDone);
+    setW('vuln-bar', pct(vOpen, vulnTotal));
+    makeDoughnut('vuln-chart', vulnByP, ['#C64A9B','#FF5000','#F5BD47','rgba(255,255,255,0.1)']);
+    renderTable('vuln-table', vulnItems.map(toNode), vulnTotal, 'https://zededa.atlassian.net/issues/?jql=project%3DEVM%20AND%20created%20%3E%3D%20startOfQuarter()');
+
+    // Bugs
+    const bugOpen = countOpen(bugByS);
+    const bugDone = bugTotal - bugOpen;
+    set('bug-total', bugTotal);
+    set('bug-open', bugOpen);
+    set('bug-done', bugDone);
+    setW('bug-bar', pct(bugOpen, bugTotal));
+    renderItems('bug-list', bugItems.map(toNode), true);
+
+    set('ts', cachedAt ? 'Updated ' + new Date(cachedAt).toLocaleString() : 'Live');
+
+  } catch(e) {
+    showErr('Failed to load EVE metrics: ' + e.message + '. Is the backend running?');
+  }
+}
+
+loadData(false);
+setInterval(()=>loadData(false), 5*60*1000);
+</script>
+</body>
+</html>
